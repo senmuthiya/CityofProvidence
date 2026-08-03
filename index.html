@@ -25,7 +25,7 @@
     header{display:flex;align-items:center;gap:12px;}
     header h1{margin:0;font-size:20px;}
     .grid{display:grid;grid-template-columns:1fr 380px;gap:20px;}
-    .card{background:var(--card);border-radius:12px;padding:16px;box-shadow:0 6px 16px rgba(0,0,0,0.45);border:1px solid rgba(255,255,255,0.03);}
+    .card{background:var(--card);border-radius:12px;padding:16px;box-shadow:0 6px 16px rgba(0,0,0,0.45);border:1px solid rgba(255,255,255,0.03);}    
     canvas{width:100% !important;height:300px !important}
     .bar-canvas{height:600px !important}
     .muted{color:var(--muted);font-size:13px}
@@ -173,4 +173,109 @@
         },
         tooltip: {
           callbacks: {
-            label: ctx
+            label: ctx => 'Total assessment: $' + Number(ctx.raw).toLocaleString()
+          }
+        }
+      },
+      scales: {
+        x: {
+          display: false
+        },
+        y: {
+          ticks: {color: '#cfe7ff'}
+        }
+      }
+    }
+  });
+
+  // HISTOGRAM of total_assmt
+  const assessments = df.map(r => r.total_assmt).filter(n => Number.isFinite(n) && n > 0);
+  const histOpts = {bins: 30};
+  function computeBins(data, bins){
+    const min = Math.min(...data);
+    const max = Math.max(...data);
+    const step = (max - min) / bins;
+    const counts = new Array(bins).fill(0);
+    const edges = [];
+    for(let i=0;i<bins;i++) edges.push(min + i*step);
+    for(const v of data){
+      if(!isFinite(v)) continue;
+      let idx = Math.floor((v - min)/step);
+      if(idx === bins) idx = bins-1;
+      if(idx < 0) idx = 0;
+      counts[idx]++;
+    }
+    const labels = edges.map((e,i) => {
+      const hi = (i===bins-1) ? Math.max(...data) : edges[i+1];
+      return `$${Math.round(e).toLocaleString()}–${Math.round(hi).toLocaleString()}`;
+    });
+    return {counts, labels};
+  }
+  const hist = computeBins(assessments, histOpts.bins);
+  const ctx2 = document.getElementById('histogram').getContext('2d');
+  const histogram = new Chart(ctx2, {
+    type: 'bar',
+    data: {
+      labels: hist.labels,
+      datasets:[{
+        label:'Frequency',
+        data: hist.counts,
+        backgroundColor: 'rgba(96,165,250,0.85)',
+        borderRadius: 6
+      }]
+    },
+    options:{
+      maintainAspectRatio:false,
+      plugins:{legend:{display:false},tooltip:{mode:'index',intersect:false}},
+      scales:{
+        x:{ticks:{display:false}},
+        y:{beginAtZero:true}
+      }
+    }
+  });
+
+  // Highest and lowest assessment properties
+  const dfWithValidAssess = df.filter(r => Number.isFinite(r.total_assmt));
+  const highest = dfWithValidAssess.reduce((a,b)=> (b.total_assmt > a.total_assmt ? b : a), dfWithValidAssess[0] || null);
+  const lowest = dfWithValidAssess.reduce((a,b)=> (b.total_assmt < a.total_assmt ? b : a), dfWithValidAssess[0] || null);
+
+  function formatProp(p){
+    if(!p) return 'No data';
+    const addr = p.formated_address || [p.civic, p.street, p.suffix].filter(Boolean).join(' ');
+    return `${addr || '(no address)'} — ZIP: ${p.zip_postal || '(unknown)'} — Assessment: $${Number(p.total_assmt).toLocaleString()} — Taxes: ${isFinite(p.total_taxes) ? '$'+Number(p.total_taxes).toLocaleString() : 'N/A'} — Company: ${p.company || p.first_name || '—'}`;
+  }
+  document.getElementById('highestSummary').textContent = formatProp(highest);
+  document.getElementById('lowestSummary').textContent = formatProp(lowest);
+
+  // Compute tax_to_assessment_ratio and fill table (show first 200 rows for performance)
+  df.forEach(r => {
+    r.tax_to_assessment_ratio = (r.total_assmt > 0 && isFinite(r.total_taxes)) ? (r.total_taxes / r.total_assmt) : null;
+  });
+
+  // Build table sorted by ratio descending (top contributors)
+  const tableBody = document.getElementById('ratioBody');
+  const rowsToShow = df
+    .filter(r => r.tax_to_assessment_ratio !== null && isFinite(r.tax_to_assessment_ratio))
+    .sort((a,b) => b.tax_to_assessment_ratio - a.tax_to_assessment_ratio)
+    .slice(0, 200);
+
+  if(rowsToShow.length === 0){
+    tableBody.innerHTML = '<tr><td colspan="5" class="muted">No data for tax-to-assessment ratios</td></tr>';
+  } else {
+    tableBody.innerHTML = '';
+    for(const r of rowsToShow){
+      const addr = (r.formated_address || [r.civic, r.street, r.suffix].filter(Boolean).join(' ')).replace(/null|undefined/gi,'').trim() || '(no address)';
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td>${r.p_id || ''}</td>
+                      <td>${addr}</td>
+                      <td class="right">${isFinite(r.total_taxes) ? '$' + Number(r.total_taxes).toLocaleString() : 'N/A'}</td>
+                      <td class="right">${isFinite(r.total_assmt) ? '$' + Number(r.total_assmt).toLocaleString() : 'N/A'}</td>
+                      <td class="right">${r.tax_to_assessment_ratio !== null ? Number(r.tax_to_assessment_ratio).toFixed(6) : '—'}</td>`;
+      tableBody.appendChild(tr);
+    }
+  }
+
+})();
+</script>
+</body>
+</html>
